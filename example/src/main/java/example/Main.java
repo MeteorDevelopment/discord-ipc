@@ -19,6 +19,7 @@ public class Main {
         presence.setState("yes");
         presence.setLargeImage("a", "Large image");
         presence.setSmallImage("b", "Small image");
+        presence.addButton("GitHub", "https://github.com/tjorgef/discord-ipc");
         presence.setStart(Instant.now().getEpochSecond());
         DiscordIPC.setActivity(presence);
 

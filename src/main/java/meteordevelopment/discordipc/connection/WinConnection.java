@@ -1,74 +1,46 @@
 package meteordevelopment.discordipc.connection;
 
-import com.google.gson.JsonParser;
-import meteordevelopment.discordipc.Opcode;
-import meteordevelopment.discordipc.Packet;
-
+import java.io.EOFException;
 import java.io.IOException;
+import java.io.InterruptedIOException;
 import java.io.RandomAccessFile;
 import java.nio.ByteBuffer;
-import java.nio.charset.Charset;
-import java.util.function.Consumer;
 
 public class WinConnection extends Connection {
+    private static final int POLL_DELAY_MS = 100;
+
     private final RandomAccessFile raf;
-    private final Consumer<Packet> callback;
 
-    WinConnection(String name, Consumer<Packet> callback) throws IOException {
+    WinConnection(String name) throws IOException {
         this.raf = new RandomAccessFile(name, "rw");
-        this.callback = callback;
-
-        Thread thread = new Thread(this::run);
-        thread.setName("Discord IPC - Read thread");
-        thread.start();
     }
 
     @Override
-    protected void write(ByteBuffer buffer) {
-        try {
-            raf.write(buffer.array());
-        } catch (IOException e) {
-            e.printStackTrace();
-        }
+    protected void write(ByteBuffer buffer) throws IOException {
+        raf.write(buffer.array(), buffer.position(), buffer.remaining());
     }
 
-    private void run() {
-        ByteBuffer intB = ByteBuffer.allocate(4);
+    @Override
+    protected void readFully(ByteBuffer buffer) throws IOException {
+        while (buffer.hasRemaining()) {
+            // A blocking read would also block writes to the same pipe, so wait until there is something to read.
+            // For pipes the length is the number of bytes which can currently be read.
+            long available = raf.length();
 
-        try {
-            while (true) {
-                // Opcode
-                readFully(intB);
-                Opcode opcode = Opcode.valueOf(Integer.reverseBytes(intB.getInt(0)));
-
-                // Length
-                readFully(intB);
-                int length = Integer.reverseBytes(intB.getInt(0));
-
-                // Data
-                ByteBuffer dataB = ByteBuffer.allocate(length);
-                readFully(dataB);
-                String data = Charset.defaultCharset().decode(dataB.rewind()).toString();
-
-                // Call callback
-                callback.accept(new Packet(opcode, JsonParser.parseString(data).getAsJsonObject()));
+            if (available <= 0) {
+                try {
+                    Thread.sleep(POLL_DELAY_MS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new InterruptedIOException();
+                }
+                continue;
             }
-        } catch (Exception ignored) {}
-    }
 
-    private void readFully(ByteBuffer buffer) throws IOException {
-        buffer.rewind();
-
-        while (raf.length() < buffer.remaining()) {
-            Thread.onSpinWait();
-            try {
-                Thread.sleep(100);
-            } catch (InterruptedException e) {
-                e.printStackTrace();
-            }
+            int read = raf.read(buffer.array(), buffer.position(), (int) Math.min(available, buffer.remaining()));
+            if (read == -1) throw new EOFException("Discord closed the connection");
+            buffer.position(buffer.position() + read);
         }
-
-        while (buffer.hasRemaining()) raf.getChannel().read(buffer);
     }
 
     @Override
