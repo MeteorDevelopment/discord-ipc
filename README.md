@@ -7,13 +7,12 @@ The library is tested on Windows, Linux and macOS.
 ```groovy
 repositories {
     maven {
-        name = "meteor-maven"
-        url = "https://maven.meteordev.org/releases"
+        url = "https://jitpack.io"
     }
 }
 
 dependencies {
-    implementation "meteordevelopment:discord-ipc:1.1"
+    implementation "com.github.tjorgef:discord-ipc:VERSION" // Replace VERSION with a tag or commit hash
     implementation "com.google.code.gson:gson:2.8.9" // GSON is not included but required
 }
 ```
