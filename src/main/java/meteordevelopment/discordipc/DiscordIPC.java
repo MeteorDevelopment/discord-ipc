@@ -1,6 +1,7 @@
 package meteordevelopment.discordipc;
 
 import com.google.gson.Gson;
+import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
@@ -23,6 +24,8 @@ public class DiscordIPC {
     private static BiConsumer<Integer, String> onError = DiscordIPC::defaultErrorCallback;
     private static Consumer<String> onJoin;
     private static Consumer<IPCUser> onJoinRequest;
+    private static Consumer<String> onSpectate;
+    private static Consumer<ActivityInvite> onInvite;
 
     private static Connection c;
     private static Runnable onReady;
@@ -61,6 +64,27 @@ public class DiscordIPC {
             boolean subscribe = ready && DiscordIPC.onJoinRequest == null && onJoinRequest != null;
             DiscordIPC.onJoinRequest = onJoinRequest;
             if (subscribe) subscribe("ACTIVITY_JOIN_REQUEST");
+        }
+    }
+
+    /**
+     * Sets the callback called when the user spectates someone else
+     * @param onSpectate receives the secret set by the other user with {@link RichPresence#setSpectateSecret(String)}
+     */
+    public static void setOnSpectate(Consumer<String> onSpectate) {
+        synchronized (LOCK) {
+            boolean subscribe = ready && DiscordIPC.onSpectate == null && onSpectate != null;
+            DiscordIPC.onSpectate = onSpectate;
+            if (subscribe) subscribe("ACTIVITY_SPECTATE");
+        }
+    }
+
+    /** Sets the callback called when the user receives an invite to join someone else's party */
+    public static void setOnInvite(Consumer<ActivityInvite> onInvite) {
+        synchronized (LOCK) {
+            boolean subscribe = ready && DiscordIPC.onInvite == null && onInvite != null;
+            DiscordIPC.onInvite = onInvite;
+            if (subscribe) subscribe("ACTIVITY_INVITE");
         }
     }
 
@@ -141,7 +165,7 @@ public class DiscordIPC {
         args.addProperty("user_id", userId);
 
         JsonObject o = new JsonObject();
-        o.addProperty("cmd", accept ? "SEND_ACTIVITY_JOIN_INVITE" : "CLOSE_ACTIVITY_JOIN_REQUEST");
+        o.addProperty("cmd", accept ? "SEND_ACTIVITY_JOIN_INVITE" : "CLOSE_ACTIVITY_REQUEST");
         o.add("args", args);
 
         synchronized (LOCK) {
@@ -223,9 +247,45 @@ public class DiscordIPC {
                         IPCUser requester = GSON.fromJson(data.get("user"), IPCUser.class);
                         if (callback != null && requester != null) runCallback(() -> callback.accept(requester));
                     }
+                    case "ACTIVITY_SPECTATE" -> {
+                        Consumer<String> callback;
+                        synchronized (LOCK) { callback = onSpectate; }
+
+                        String secret = getString(data, "secret");
+                        if (callback != null && secret != null) runCallback(() -> callback.accept(secret));
+                    }
+                    case "ACTIVITY_INVITE" -> {
+                        Consumer<ActivityInvite> callback;
+                        synchronized (LOCK) { callback = onInvite; }
+
+                        ActivityInvite invite = parseInvite(data);
+                        if (callback != null && invite.user() != null) runCallback(() -> callback.accept(invite));
+                    }
                 }
             }
         }
+    }
+
+    private static ActivityInvite parseInvite(JsonObject data) {
+        JsonObject activity = getObject(data, "activity");
+        JsonObject party = getObject(activity, "party");
+
+        int size = 0;
+        int max = 0;
+        if (party.get("size") instanceof JsonArray a && a.size() == 2) {
+            size = a.get(0).getAsInt();
+            max = a.get(1).getAsInt();
+        }
+
+        return new ActivityInvite(
+            GSON.fromJson(data.get("user"), IPCUser.class),
+            getString(activity, "name"),
+            getString(party, "id"),
+            size,
+            max,
+            getString(data, "channel_id"),
+            getString(data, "message_id")
+        );
     }
 
     private static void onReady(Connection connection, JsonObject data) {
@@ -241,6 +301,8 @@ public class DiscordIPC {
 
             if (onJoin != null) subscribe("ACTIVITY_JOIN");
             if (onJoinRequest != null) subscribe("ACTIVITY_JOIN_REQUEST");
+            if (onSpectate != null) subscribe("ACTIVITY_SPECTATE");
+            if (onInvite != null) subscribe("ACTIVITY_INVITE");
             if (queuedActivity != null) sendActivity();
         }
 

@@ -11,21 +11,45 @@ public class RichPresence {
     public static final int MAX_BUTTON_LABEL_LENGTH = 32;
     public static final int MAX_BUTTON_URL_LENGTH = 512;
 
-    private String details;
-    private String state;
+    private ActivityType type;
+    private StatusDisplay statusDisplay;
+
+    private String details, detailsUrl;
+    private String state, stateUrl;
 
     private Assets assets;
     private Timestamps timestamps;
     private Party party;
     private String joinSecret;
+    private String spectateSecret;
     private final List<Button> buttons = new ArrayList<>();
+
+    /** Sets the type of the activity, Discord uses {@link ActivityType#Playing} by default */
+    public void setType(ActivityType type) {
+        this.type = type;
+    }
+
+    /** Sets which text is shown in the member list, Discord uses {@link StatusDisplay#Name} by default */
+    public void setStatusDisplay(StatusDisplay statusDisplay) {
+        this.statusDisplay = statusDisplay;
+    }
 
     public void setDetails(String details) {
         this.details = details;
     }
 
+    /** Sets the http(s) link opened by clicking on the details, null to remove it */
+    public void setDetailsUrl(String url) {
+        detailsUrl = checkUrl(url);
+    }
+
     public void setState(String state) {
         this.state = state;
+    }
+
+    /** Sets the http(s) link opened by clicking on the state, null to remove it */
+    public void setStateUrl(String url) {
+        stateUrl = checkUrl(url);
     }
 
     public void setLargeImage(String key, String text) {
@@ -34,10 +58,22 @@ public class RichPresence {
         assets.large_text = text;
     }
 
+    /** Sets the http(s) link opened by clicking on the large image, null to remove it */
+    public void setLargeImageUrl(String url) {
+        if (assets == null) assets = new Assets();
+        assets.large_url = checkUrl(url);
+    }
+
     public void setSmallImage(String key, String text) {
         if (assets == null) assets = new Assets();
         assets.small_image = key;
         assets.small_text = text;
+    }
+
+    /** Sets the http(s) link opened by clicking on the small image, null to remove it */
+    public void setSmallImageUrl(String url) {
+        if (assets == null) assets = new Assets();
+        assets.small_url = checkUrl(url);
     }
 
     public void setStart(long time) {
@@ -51,16 +87,16 @@ public class RichPresence {
     }
 
     /**
-     * Adds a button which opens a link. Discord allows at most {@value #MAX_BUTTONS} and they can't be combined with {@link #setJoinSecret(String)}.
+     * Adds a button which opens a link. Discord allows at most {@value #MAX_BUTTONS} and they can't be combined with {@link #setJoinSecret(String)} or {@link #setSpectateSecret(String)}.
      * @param label the text of the button, at most {@value #MAX_BUTTON_LABEL_LENGTH} characters
      * @param url the http(s) link to open, at most {@value #MAX_BUTTON_URL_LENGTH} characters
      */
     public void addButton(String label, String url) {
         if (buttons.size() >= MAX_BUTTONS) throw new IllegalStateException("Rich presence can have at most " + MAX_BUTTONS + " buttons");
         if (label == null || label.isBlank() || label.length() > MAX_BUTTON_LABEL_LENGTH) throw new IllegalArgumentException("Button label needs to have 1 to " + MAX_BUTTON_LABEL_LENGTH + " characters");
-        if (url == null || url.length() > MAX_BUTTON_URL_LENGTH || !(url.startsWith("https://") || url.startsWith("http://"))) throw new IllegalArgumentException("Button url needs to be a http(s) link with at most " + MAX_BUTTON_URL_LENGTH + " characters");
+        if (url == null || url.length() > MAX_BUTTON_URL_LENGTH) throw new IllegalArgumentException("Button url needs to have 1 to " + MAX_BUTTON_URL_LENGTH + " characters");
 
-        buttons.add(new Button(label, url));
+        buttons.add(new Button(label, checkUrl(url)));
     }
 
     public void clearButtons() {
@@ -94,19 +130,32 @@ public class RichPresence {
         this.joinSecret = joinSecret;
     }
 
+    /**
+     * Lets other users spectate. Can't be combined with {@link #addButton(String, String)}.
+     * @param spectateSecret passed to {@link DiscordIPC#setOnSpectate(java.util.function.Consumer)} of the user who spectates, needs to be different from the join secret and party id. Null to disable spectating.
+     */
+    public void setSpectateSecret(String spectateSecret) {
+        this.spectateSecret = spectateSecret;
+    }
+
     /** @throws IllegalStateException if the presence has a combination of values which Discord doesn't accept */
     public JsonObject toJson() {
+        if ((joinSecret != null || spectateSecret != null) && !buttons.isEmpty()) throw new IllegalStateException("Discord doesn't allow buttons and secrets at the same time");
         if (joinSecret != null) {
-            if (!buttons.isEmpty()) throw new IllegalStateException("Discord doesn't allow buttons and a join secret at the same time");
             if (party == null) throw new IllegalStateException("Join secret requires a party");
             if (joinSecret.equals(party.id())) throw new IllegalStateException("Join secret needs to be different from the party id");
         }
+        if (spectateSecret != null && (spectateSecret.equals(joinSecret) || (party != null && spectateSecret.equals(party.id())))) throw new IllegalStateException("Spectate secret needs to be different from the join secret and party id");
 
         // Main
         JsonObject o = new JsonObject();
 
+        if (type != null) o.addProperty("type", type.id);
+        if (statusDisplay != null) o.addProperty("status_display_type", statusDisplay.ordinal());
         if (details != null) o.addProperty("details", details);
+        if (detailsUrl != null) o.addProperty("details_url", detailsUrl);
         if (state != null) o.addProperty("state", state);
+        if (stateUrl != null) o.addProperty("state_url", stateUrl);
 
         // Assets
         if (assets != null) {
@@ -114,8 +163,10 @@ public class RichPresence {
 
             if (assets.large_image != null) a.addProperty("large_image", assets.large_image);
             if (assets.large_text != null) a.addProperty("large_text", assets.large_text);
+            if (assets.large_url != null) a.addProperty("large_url", assets.large_url);
             if (assets.small_image != null) a.addProperty("small_image", assets.small_image);
             if (assets.small_text != null) a.addProperty("small_text", assets.small_text);
+            if (assets.small_url != null) a.addProperty("small_url", assets.small_url);
 
             o.add("assets", a);
         }
@@ -144,9 +195,10 @@ public class RichPresence {
         }
 
         // Secrets
-        if (joinSecret != null) {
+        if (joinSecret != null || spectateSecret != null) {
             JsonObject s = new JsonObject();
-            s.addProperty("join", joinSecret);
+            if (joinSecret != null) s.addProperty("join", joinSecret);
+            if (spectateSecret != null) s.addProperty("spectate", spectateSecret);
 
             o.add("secrets", s);
         }
@@ -168,9 +220,14 @@ public class RichPresence {
         return o;
     }
 
+    private static String checkUrl(String url) {
+        if (url != null && !url.startsWith("https://") && !url.startsWith("http://")) throw new IllegalArgumentException("Url needs to be a http(s) link");
+        return url;
+    }
+
     public static class Assets {
-        public String large_image, large_text;
-        public String small_image, small_text;
+        public String large_image, large_text, large_url;
+        public String small_image, small_text, small_url;
     }
 
     public static class Timestamps {

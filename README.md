@@ -20,6 +20,20 @@ dependencies {
 ## Examples
 For examples check out `example/src/main/java/example/Main.java`.  
 
+### Activity type and links
+```java
+presence.setType(ActivityType.Listening);
+presence.setStatusDisplay(StatusDisplay.Details); // Show the details instead of the application name in the member list
+presence.setDetailsUrl("https://example.com");
+presence.setLargeImageUrl("https://example.com");
+```
+
+### User
+```java
+DiscordIPC.getUser().getDisplayName();
+DiscordIPC.getUser().getAvatarUrl();
+```
+
 ### Buttons
 Discord allows at most 2 buttons.
 ```java
@@ -28,7 +42,7 @@ DiscordIPC.setActivity(presence);
 ```
 
 ### Joining
-Discord doesn't allow buttons and a join secret at the same time.
+Discord doesn't allow buttons and secrets at the same time.
 ```java
 // Called when this user joins someone else
 DiscordIPC.setOnJoin(secret -> joinServer(secret));
@@ -42,6 +56,16 @@ DiscordIPC.setActivity(presence);
 ```
 Accepting every request like above is only for demonstration, normally the user should be asked first.  
 Callbacks are called on the read thread. The library doesn't register a launch command, so the application has to be already running to be joined from.
+
+### Spectating and invites
+```java
+// Called when this user spectates someone else
+DiscordIPC.setOnSpectate(secret -> spectateServer(secret));
+presence.setSpectateSecret("secret-used-to-spectate");
+
+// Called when this user receives an invite, which has to be accepted inside Discord
+DiscordIPC.setOnInvite(invite -> System.out.println("Invite from " + invite.user().getDisplayName()));
+```
 
 ### Disconnects
 The error callback is called with `DiscordIPC.DISCONNECTED` when the connection is lost, for example because Discord was closed. Call `DiscordIPC.start` to connect again.  
